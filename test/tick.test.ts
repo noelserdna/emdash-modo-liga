@@ -132,8 +132,18 @@ test("forzado off impide el espejo aunque haya partido; sin token el DNS queda s
   assert.equal(sinToken.dentro, true); // la decisión se toma igual, aunque no haya DNS que cambiar
 });
 
-test("contenido pendiente: tras el debounce dispara el build hook una sola vez y limpia la marca", async () => {
-  const ctx = ctxFalso({ zonaId: "zona", competicionesEspn: "esp.1", horaNocturnaUTC: -1, diaCert: 0 });
+test("al publicar no se reconstruye por defecto: lo recoge la copia semanal", async () => {
+  const ctx = ctxFalso({ zonaId: "zona", competicionesEspn: "esp.1" });
+  const hooks: string[] = [];
+  await marcarSucio(ctx.kv, t("2026-11-08T10:00:00Z"), "publicado posts hola");
+  const informe = await ejecutarTick(ctx, {}, { fetchFn: fetchFalso([], hooks).fn, ahora: t("2026-11-08T12:00:00Z"), env, driverDns: dnsFalso(registros()).driver });
+  assert.equal(informe.espejo, undefined);
+  assert.equal(hooks.length, 0);
+  assert.equal(ctx._kv.has(CLAVE_SUCIO), true);
+});
+
+test("con alPublicar: tras el debounce dispara el build hook una sola vez y limpia la marca", async () => {
+  const ctx = ctxFalso({ zonaId: "zona", competicionesEspn: "esp.1", alPublicar: true, diaSemanal: -1 });
   const hooks: string[] = [];
   await marcarSucio(ctx.kv, t("2026-11-08T10:00:00Z"), "publicado posts hola");
   await marcarSucio(ctx.kv, t("2026-11-08T10:05:00Z"), "publicado posts adios");
@@ -142,21 +152,46 @@ test("contenido pendiente: tras el debounce dispara el build hook una sola vez y
   informe = await ejecutarTick(ctx, {}, { fetchFn: fetchFalso([], hooks).fn, ahora: t("2026-11-08T10:16:00Z"), env, driverDns: dnsFalso(registros()).driver });
   assert.equal(informe.espejo, "crawl:contenido:2:ok");
   assert.equal(hooks.length, 1);
-  assert.equal(JSON.parse(hooks[0]!).tarea, "crawl");
+  assert.deepEqual(JSON.parse(hooks[0]!), { tarea: "crawl", at: t("2026-11-08T10:16:00Z"), forzar: false });
   assert.equal(ctx._kv.has(CLAVE_SUCIO), false);
   informe = await ejecutarTick(ctx, {}, { fetchFn: fetchFalso([], hooks).fn, ahora: t("2026-11-08T10:21:00Z"), env, driverDns: dnsFalso(registros()).driver });
   assert.equal(informe.espejo, undefined);
 });
 
-test("reconstrucción nocturna y certificado mensual, una vez cada uno", async () => {
-  const ctx = ctxFalso({ zonaId: "zona", competicionesEspn: "esp.1", horaNocturnaUTC: 4, diaCert: 1 });
+test("copia semanal: el viernes desde las 05:00 UTC, una vez; el certificado en la primera del mes", async () => {
+  const ctx = ctxFalso({ zonaId: "zona", competicionesEspn: "esp.1" });
   const hooks: string[] = [];
   const dep = (iso: string) => ({ fetchFn: fetchFalso([], hooks).fn, ahora: t(iso), env, driverDns: dnsFalso(registros()).driver });
-  assert.equal((await ejecutarTick(ctx, {}, dep("2026-11-01T04:02:00Z"))).espejo, "cert:certificado-mensual:ok");
-  assert.equal((await ejecutarTick(ctx, {}, dep("2026-11-01T04:07:00Z"))).espejo, "crawl:nocturna:ok");
-  assert.equal((await ejecutarTick(ctx, {}, dep("2026-11-01T04:12:00Z"))).espejo, undefined);
-  assert.equal((await ejecutarTick(ctx, {}, dep("2026-11-02T04:02:00Z"))).espejo, "crawl:nocturna:ok");
-  assert.deepEqual(hooks.map((h) => JSON.parse(h).tarea), ["cert", "crawl", "crawl"]);
+  await marcarSucio(ctx.kv, t("2026-11-04T10:00:00Z"), "publicado posts hola");
+  // Ni a diario ni al acercarse una ventana (el 08-11 hay partidos)
+  for (const iso of ["2026-11-01T04:02:00Z", "2026-11-05T05:30:00Z", "2026-11-06T04:55:00Z", "2026-11-08T12:00:00Z"]) {
+    assert.equal((await ejecutarTick(ctx, {}, dep(iso))).espejo, undefined, iso);
+  }
+  // 06-11-2026 es viernes: primera copia del mes → cert (que también hace la copia)
+  assert.equal((await ejecutarTick(ctx, {}, dep("2026-11-06T05:00:00Z"))).espejo, "cert:semanal:ok");
+  assert.equal(ctx._kv.has(CLAVE_SUCIO), false);
+  assert.equal((await ejecutarTick(ctx, {}, dep("2026-11-06T05:05:00Z"))).espejo, undefined);
+  assert.equal((await ejecutarTick(ctx, {}, dep("2026-11-06T09:00:00Z"))).espejo, undefined);
+  // Viernes siguiente: copia normal, sin forzar (el build decide si despliega)
+  assert.equal((await ejecutarTick(ctx, {}, dep("2026-11-13T05:01:00Z"))).espejo, "crawl:semanal:ok");
+  // Primer viernes de diciembre: otra vez el certificado
+  assert.equal((await ejecutarTick(ctx, {}, dep("2026-12-04T05:01:00Z"))).espejo, "cert:semanal:ok");
+  assert.deepEqual(hooks.map((h) => JSON.parse(h).tarea), ["cert", "crawl", "cert"]);
+  assert.ok(hooks.every((h) => JSON.parse(h).forzar === false));
+});
+
+test("copia semanal: si el viernes falla a las 05:00, se reintenta ese mismo día", async () => {
+  const ctx = ctxFalso({ zonaId: "zona", competicionesEspn: "esp.1", certificado: false });
+  let caido = true;
+  const fn = (async (u: string, init?: RequestInit) => {
+    if (u.includes("build_hooks")) return new Response("", { status: caido ? 503 : 200 });
+    return fetchFalso().fn(u, init);
+  }) as unknown as typeof fetch;
+  const dep = (iso: string) => ({ fetchFn: fn, ahora: t(iso), env, driverDns: dnsFalso(registros()).driver });
+  assert.equal((await ejecutarTick(ctx, {}, dep("2026-11-13T05:00:00Z"))).espejo, "crawl:semanal:HTTP 503");
+  caido = false;
+  assert.equal((await ejecutarTick(ctx, {}, dep("2026-11-13T05:05:00Z"))).espejo, "crawl:semanal:ok");
+  assert.equal((await ejecutarTick(ctx, {}, dep("2026-11-13T05:10:00Z"))).espejo, undefined);
 });
 
 test("estado público y etiqueta JSON para el banner", async () => {

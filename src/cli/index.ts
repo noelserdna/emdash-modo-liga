@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// CLI: emdash-modo-liga crawl | init | dns | netlify-toml | aviso
+// CLI: emdash-modo-liga crawl | manifiesto | init | dns | netlify-toml | aviso
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { crawl, paginaAviso, cabeceras, type ModoEspejo } from "./crawl.ts";
 import { init } from "./init.ts";
+import { compararConPublicado } from "./manifiesto.ts";
 import { generarNetlifyToml } from "./netlify.ts";
 import { describirAccion, driverCloudflare, establecerNormales, zonaPorNombre } from "../core/dns.ts";
 
@@ -19,6 +20,9 @@ const AYUDA = `emdash-modo-liga ${version}
   emdash-modo-liga crawl --origen https://origen.ejemplo.es --sitio https://ejemplo.es [--salida publico]
                          [--modo copia-y-proxy|proxy-total|solo-copia] [--extra /ruta,/otra] [--query cursor,page]
                          [--max-query 50] [--concurrencia 4] [--secreto-env MODO_LIGA_FIRMA]
+  emdash-modo-liga manifiesto [--salida publico] [--remoto https://mi-espejo.netlify.app] [--marca .modo-liga-sin-cambios]
+                         (escribe /__modo-liga/manifiesto.json y lo compara con el publicado; si no hay cambios
+                          crea el fichero --marca, que el build plugin de Netlify usa para cancelar el despliegue)
   emdash-modo-liga init  --dominio ejemplo.es [--origen origen.ejemplo.es] [--carpeta espejo] [--modo ...]
                          [--excluir /ruta,/otra] [--proxiar /prefijo] [--query cursor,page,q] [--forzar]
                          [--paquete github:usuario/emdash-modo-liga]
@@ -42,6 +46,7 @@ async function main(argv: string[]): Promise<number> {
       dominio: { type: "string" }, carpeta: { type: "string", default: "espejo" }, excluir: { type: "string" }, proxiar: { type: "string" }, forzar: { type: "boolean", default: false }, paquete: { type: "string" },
       espejo: { type: "string" }, registros: { type: "string" }, zona: { type: "string" }, aplicar: { type: "boolean", default: false }, reemplazar: { type: "boolean", default: false },
       "token-env": { type: "string", default: "CLOUDFLARE_API_TOKEN" }, "token-fichero": { type: "string" },
+      remoto: { type: "string" }, marca: { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: true,
@@ -64,6 +69,18 @@ async function main(argv: string[]): Promise<number> {
     });
     if (r.fallos.length) console.warn(`Fallos (${r.fallos.length}):\n  ${r.fallos.slice(0, 20).join("\n  ")}`);
     console.log(`Copia lista en ${values.salida}: ${r.paginas} páginas, ${r.archivos} archivos.`);
+    return 0;
+  }
+  if (comando === "manifiesto") {
+    const r = await compararConPublicado(values.salida!, values.remoto ?? null);
+    if (r.cambios) {
+      const total = r.distintos.length + r.sobran.length;
+      console.log(`modo-liga: la copia ha cambiado (${r.motivo}${total ? `: ${r.distintos.length} archivos nuevos o distintos, ${r.sobran.length} que ya no están` : ""}).`);
+      for (const id of [...r.distintos, ...r.sobran].slice(0, 20)) console.log(`  ${id}`);
+    } else {
+      console.log("modo-liga: sin cambios, el espejo ya sirve esta copia.");
+      if (values.marca) await writeFile(values.marca, "sin cambios\n");
+    }
     return 0;
   }
   if (comando === "init") {

@@ -24,7 +24,8 @@ export async function asegurarCron(ctx: Pick<PluginContext, "cron" | "log">, sch
 }
 
 export const entradaForzar = z.object({ modo: z.enum(["auto", "on", "off"]) });
-export const entradaSincronizar = z.object({ tarea: z.enum(["crawl", "cert"]).default("crawl") });
+// A mano se despliega siempre (forzar), salvo que se pida lo contrario.
+export const entradaSincronizar = z.object({ tarea: z.enum(["crawl", "cert"]).default("crawl"), forzar: z.boolean().default(true) });
 export const entradaVacia = z.object({}).passthrough();
 
 export function construirRutas(opciones: OpcionesModoLiga): Record<string, PluginRoute> {
@@ -70,7 +71,7 @@ export function construirRutas(opciones: OpcionesModoLiga): Record<string, Plugi
         const c = await leerConfig(ctx, opciones);
         const driver = driverEspejoDe(c);
         if (!driver) return { ok: false, detalle: "No hay driver de espejo configurado (settings.espejoDriver y su secreto)." };
-        return driver.reconstruir(ctx.input.tarea, fetch, Date.now());
+        return driver.reconstruir(ctx.input.tarea, fetch, Date.now(), { forzar: ctx.input.forzar });
       },
     },
     tick: {
@@ -102,7 +103,7 @@ export const herramientasMcp = {
       destructive: true,
     },
     sincronizar: {
-      description: "Pide reconstruir la copia estática del espejo (crawl) o renovar su certificado (cert).",
+      description: "Pide reconstruir la copia estática del espejo (crawl) o renovar su certificado (cert). Por defecto despliega aunque la copia no haya cambiado (forzar: true); cada despliegue gasta créditos de Netlify.",
       route: "sincronizar",
       input: entradaSincronizar,
       destructive: false,

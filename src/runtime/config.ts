@@ -30,7 +30,18 @@ export interface OpcionesModoLiga {
   iniciosManuales?: string[];
   deteccion?: boolean;
   deteccionUrl?: string;
-  espejo?: { driver?: DriverEspejoId; debounceMin?: number; horaNocturnaUTC?: number | null; diaCert?: number | null };
+  espejo?: {
+    driver?: DriverEspejoId;
+    /** Día de la semana de la copia (0 = domingo … 6 = sábado; -1 = ninguna). Por defecto, el viernes. */
+    diaSemanal?: number;
+    /** Hora UTC a partir de la cual se lanza la copia semanal ese día. */
+    horaSemanalUTC?: number;
+    /** Reconstruir también al publicar (cada build de Netlify gasta créditos). Por defecto, no. */
+    alPublicar?: boolean;
+    debounceMin?: number;
+    /** Renovar el certificado en la primera copia semanal de cada mes. */
+    certificado?: boolean;
+  };
   banner?: boolean;
   /** Ruta de la página de aviso en el sitio vivo (p. ej. "/sin-acceso"); null si no existe. */
   rutaAviso?: string | null;
@@ -58,9 +69,12 @@ export interface Config {
   deteccion: boolean;
   deteccionUrl: string;
   espejoDriver: DriverEspejoId;
+  /** null = sin copia semanal. */
+  diaSemanal: number | null;
+  horaSemanalUTC: number;
+  alPublicar: boolean;
   debounceMs: number;
-  horaNocturnaUTC: number | null;
-  diaCert: number | null;
+  certificado: boolean;
   banner: boolean;
   rutaAviso: string | null;
   textos: Textos;
@@ -130,9 +144,11 @@ export function construirSettingsSchema(o: OpcionesModoLiga = {}): Record<string
       options: [{ value: "netlify-build-hook", label: "Build hook de Netlify" }, { value: "webhook", label: "Webhook genérico" }, { value: "ninguno", label: "No reconstruir" }],
       default: o.espejo?.driver ?? "netlify-build-hook",
     },
+    diaSemanal: { type: "number", label: "Día de la copia semanal (0 domingo … 5 viernes, 6 sábado; -1 = ninguna)", description: "Cada build de Netlify que despliega gasta créditos. Solo se despliega si la copia ha cambiado.", default: o.espejo?.diaSemanal ?? 5, min: -1, max: 6 },
+    horaSemanalUTC: { type: "number", label: "Hora UTC de la copia semanal", default: o.espejo?.horaSemanalUTC ?? 5, min: 0, max: 23 },
+    alPublicar: { type: "boolean", label: "Reconstruir también al publicar", description: "Desactivado: lo publicado llega al espejo en la copia semanal (o con «Sincronizar»).", default: o.espejo?.alPublicar ?? false },
     debounceMin: { type: "number", label: "Esperar tras publicar antes de reconstruir (min)", default: o.espejo?.debounceMin ?? 15, min: 0, max: 240 },
-    horaNocturnaUTC: { type: "number", label: "Hora UTC de la reconstrucción diaria (-1 = ninguna)", default: o.espejo?.horaNocturnaUTC ?? 4, min: -1, max: 23 },
-    diaCert: { type: "number", label: "Día del mes para renovar el certificado (0 = nunca)", default: o.espejo?.diaCert ?? 1, min: 0, max: 28 },
+    certificado: { type: "boolean", label: "Renovar el certificado del espejo en la primera copia semanal del mes", default: o.espejo?.certificado ?? true },
     banner: { type: "boolean", label: "Mostrar aviso en las páginas", default: o.banner ?? true },
     rutaAviso: { type: "string", label: "Ruta de la página de aviso", description: "Vacío si el sitio no la tiene.", default: o.rutaAviso ?? "" },
     textoX: { type: "string", label: "Mensaje para X", multiline: true, default: o.textos?.textoX ?? TEXTOS_POR_DEFECTO.textoX },
@@ -163,8 +179,8 @@ export async function leerConfig(ctx: Pick<PluginContext, "settings" | "site">, 
   const secretos = secretosDe(env ?? (await leerEnv()), nombresEnv);
   const dominio = o.dominio ?? hostDe(ctx.site.url);
   const registros = lista(valor("registros"));
-  const horaNocturna = numero(valor("horaNocturnaUTC"));
-  const diaCert = numero(valor("diaCert"));
+  const diaSemanal = numero(valor("diaSemanal"));
+  const horaSemanal = numero(valor("horaSemanalUTC"));
   const textos: Textos = {
     ...TEXTOS_POR_DEFECTO,
     ...o.textos,
@@ -187,9 +203,11 @@ export async function leerConfig(ctx: Pick<PluginContext, "settings" | "site">, 
     deteccion: valor("deteccion") !== false && texto("deteccion") !== "false",
     deteccionUrl: texto("deteccionUrl") || URL_HAYAHORA_ANY,
     espejoDriver: (["netlify-build-hook", "webhook", "ninguno"].includes(texto("espejoDriver")) ? texto("espejoDriver") : "netlify-build-hook") as DriverEspejoId,
+    diaSemanal: diaSemanal === null || diaSemanal < 0 || diaSemanal > 6 ? null : Math.trunc(diaSemanal),
+    horaSemanalUTC: horaSemanal === null || horaSemanal < 0 || horaSemanal > 23 ? 5 : Math.trunc(horaSemanal),
+    alPublicar: valor("alPublicar") === true || texto("alPublicar") === "true",
     debounceMs: (numero(valor("debounceMin")) ?? 15) * 60_000,
-    horaNocturnaUTC: horaNocturna === null || horaNocturna < 0 ? null : horaNocturna,
-    diaCert: diaCert === null || diaCert <= 0 ? null : diaCert,
+    certificado: valor("certificado") !== false && texto("certificado") !== "false",
     banner: valor("banner") !== false && texto("banner") !== "false",
     rutaAviso: texto("rutaAviso") || null,
     textos,

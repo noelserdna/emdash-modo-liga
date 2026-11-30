@@ -154,24 +154,22 @@ export async function ejecutarTick(ctx: Ctx, opciones: OpcionesModoLiga = {}, de
     }
   }
 
-  // 5. Espejo: contenido pendiente, reconstrucción nocturna y certificado
+  // 5. Espejo: una copia semanal (el build solo despliega si la copia cambió),
+  // el certificado en la primera del mes y, si se activa, tras publicar.
   const espejo = driverEspejoDe(c);
   if (espejo) {
     const sucio = await ctx.kv.get<Sucio>(CLAVE_SUCIO);
     const dia = diaUTC(ahora);
     const mes = dia.slice(0, 7);
-    const hora = new Date(ahora).getUTCHours();
+    const fecha = new Date(ahora);
     let tarea: Tarea | null = null;
     let porque = "";
-    if (c.diaCert !== null && new Date(ahora).getUTCDate() === c.diaCert && estado.espejo.certMes !== mes) {
-      tarea = "cert";
-      porque = "certificado-mensual";
-    } else if (sucio && ahora - sucio.desde >= c.debounceMs) {
+    if (c.diaSemanal !== null && fecha.getUTCDay() === c.diaSemanal && fecha.getUTCHours() >= c.horaSemanalUTC && estado.espejo.nocturnaDia !== dia) {
+      tarea = c.certificado && estado.espejo.certMes !== mes ? "cert" : "crawl";
+      porque = "semanal";
+    } else if (c.alPublicar && sucio && ahora - sucio.desde >= c.debounceMs) {
       tarea = "crawl";
       porque = `contenido:${sucio.cambios}`;
-    } else if (c.horaNocturnaUTC !== null && hora === c.horaNocturnaUTC && estado.espejo.nocturnaDia !== dia) {
-      tarea = "crawl";
-      porque = "nocturna";
     }
     if (tarea) {
       try {
@@ -179,10 +177,9 @@ export async function ejecutarTick(ctx: Ctx, opciones: OpcionesModoLiga = {}, de
         estado.espejo.ultima = { ...r, at: ahora };
         if (r.ok) {
           if (tarea === "cert") estado.espejo.certMes = mes;
-          else {
-            estado.espejo.nocturnaDia = dia;
-            if (porque.startsWith("contenido")) await ctx.kv.delete(CLAVE_SUCIO);
-          }
+          if (porque === "semanal") estado.espejo.nocturnaDia = dia;
+          // La copia recoge todo lo publicado hasta ahora.
+          if (sucio) await ctx.kv.delete(CLAVE_SUCIO);
         }
         informe.espejo = `${tarea}:${porque}:${r.ok ? "ok" : r.detalle}`;
       } catch (e) {

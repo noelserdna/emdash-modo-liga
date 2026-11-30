@@ -28,6 +28,7 @@ export interface Estado {
   deteccion: Deteccion | null;
   espejo: {
     ultima: (ResultadoReconstruccion & { at: number }) | null;
+    /** Día (UTC) de la última copia programada lanzada con éxito. */
     nocturnaDia: string | null;
     certMes: string | null;
   };

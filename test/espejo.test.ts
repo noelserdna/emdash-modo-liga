@@ -11,6 +11,15 @@ test("build hook de Netlify: POST con título y cuerpo de texto", async () => {
   assert.equal(u.pathname, "/build_hooks/abc");
   assert.equal(u.searchParams.get("trigger_title"), "modo-liga: cert 2026-11-08T04:00:00.000Z");
   assert.equal(JSON.parse(String(pedido!.init?.body)).tarea, "cert");
+  assert.equal(JSON.parse(String(pedido!.init?.body)).forzar, false);
+});
+
+test("build hook forzado: lo dice el título y el cuerpo", async () => {
+  let pedido: { url: string; init: RequestInit | undefined } | null = null;
+  const fetchFalso = (async (url: string, init?: RequestInit) => { pedido = { url, init }; return new Response("", { status: 200 }); }) as unknown as typeof fetch;
+  await driverNetlifyBuildHook("https://api.netlify.com/build_hooks/abc").reconstruir("crawl", fetchFalso, Date.parse("2026-11-08T04:00:00Z"), { forzar: true });
+  assert.equal(new URL(pedido!.url).searchParams.get("trigger_title"), "modo-liga: crawl forzada 2026-11-08T04:00:00.000Z");
+  assert.equal(JSON.parse(String(pedido!.init?.body)).forzar, true);
 });
 
 test("webhook genérico: JSON con cabeceras extra y fallo HTTP reportado", async () => {

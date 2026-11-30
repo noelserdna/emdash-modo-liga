@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Build del espejo en Netlify (emdash-modo-liga). El plugin dispara el build hook
-# con un cuerpo JSON {"tarea":"crawl"} o {"tarea":"cert"}; Netlify lo deja en
-# INCOMING_HOOK_BODY. Sin cuerpo (deploy manual o por git) se hace la copia.
+# con un cuerpo JSON {"tarea":"crawl"|"cert","forzar":true|false}; Netlify lo deja en
+# INCOMING_HOOK_BODY. Sin cuerpo (deploy manual o por git) se hace la copia y se despliega.
+#
+# Créditos: cada despliegue de producción gasta créditos de Netlify. Salvo que se fuerce,
+# la copia se compara con la publicada (manifiesto en /__modo-liga/manifiesto.json) y, si
+# es igual, el build plugin plugins/sin-cambios cancela el build antes de desplegar.
 #
 # Variables (las no secretas ya están en netlify.toml → [build.environment]):
 #   MODO_LIGA_ORIGEN   https://origen.<dominio>        (custom domain del Worker)
@@ -28,10 +32,14 @@ if [ ! -x "$CLI" ] || grep -Eq '"emdash-modo-liga": *"(github:|git\+|https?://)'
 fi
 
 TAREA="crawl"
+FORZAR="1"   # sin cuerpo: deploy manual o por git, se despliega siempre
+MARCA=.modo-liga-sin-cambios
+rm -f "$MARCA"
 if [ -n "${INCOMING_HOOK_BODY:-}" ]; then
-  TAREA=$(printf '%s' "$INCOMING_HOOK_BODY" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(decodeURIComponent(s)).tarea||"crawl")}catch{try{console.log(JSON.parse(s).tarea||"crawl")}catch{console.log("crawl")}}})')
+  LEER='let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let o={};try{o=JSON.parse(decodeURIComponent(s))}catch{try{o=JSON.parse(s)}catch{}}console.log((o.tarea||"crawl")+" "+(o.forzar===true?"1":"0"))})'
+  read -r TAREA FORZAR < <(printf '%s' "$INCOMING_HOOK_BODY" | node -e "$LEER")
 fi
-echo "modo-liga: tarea=$TAREA"
+echo "modo-liga: tarea=$TAREA forzar=$FORZAR"
 
 copia() {
   if [ -z "${MODO_LIGA_ORIGEN:-}" ] || [ -z "$SITIO" ] || [ -z "$MODO_LIGA_FIRMA" ]; then
@@ -46,7 +54,14 @@ copia() {
 }
 
 certificado() {
-  : "${CF_Token:?falta CF_Token}" "${CF_Zone_ID:?falta CF_Zone_ID}" "${NETLIFY_AUTH_TOKEN:?falta NETLIFY_AUTH_TOKEN}" "${NETLIFY_SITE_ID:?falta NETLIFY_SITE_ID}"
+  # Un certificado que no se puede renovar no debe dejar el espejo sin copia: se avisa y se sigue.
+  for v in CF_Token CF_Zone_ID NETLIFY_AUTH_TOKEN NETLIFY_SITE_ID; do
+    if [ -z "${!v:-}" ]; then
+      echo "modo-liga: falta $v; no se renueva el certificado, solo se hace la copia." >&2
+      copia
+      return 0
+    fi
+  done
   DOMINIO=$(node -e 'console.log(new URL(process.argv[1]).hostname)' "$SITIO")
   curl -fsSL https://github.com/acmesh-official/acme.sh/archive/refs/tags/3.1.0.tar.gz | tar xz
   (cd acme.sh-3.1.0 && ./acme.sh --home "$HOME/.acme.sh" --issue --server letsencrypt --dns dns_cf \
@@ -67,3 +82,12 @@ case "$TAREA" in
   cert) certificado ;;
   *) copia ;;
 esac
+
+# ¿Cambió la copia? Escribe el manifiesto siempre; sin forzar, compara con el publicado.
+REMOTO=""
+if [ -n "${SITE_NAME:-}" ]; then REMOTO="https://${SITE_NAME}.netlify.app"; fi
+if [ "$FORZAR" = "1" ] || [ -z "$REMOTO" ]; then
+  "$CLI" manifiesto --salida publico
+else
+  "$CLI" manifiesto --salida publico --remoto "$REMOTO" --marca "$MARCA"
+fi

@@ -45,6 +45,10 @@ export async function init(o: OpcionesInit): Promise<string[]> {
   await escribir("build.sh", await readFile(join(o.plantillas, "build.sh"), "utf8"));
   await escribir("secretos.sh", await readFile(join(o.plantillas, "secretos.sh"), "utf8"));
   await escribir("token-cf.sh", await readFile(join(o.plantillas, "token-cf.sh"), "utf8"));
+  await mkdir(join(o.carpeta, "plugins", "sin-cambios"), { recursive: true });
+  for (const f of ["manifest.yml", "index.js"]) {
+    await escribir(join("plugins", "sin-cambios", f), await readFile(join(o.plantillas, "plugins", "sin-cambios", f), "utf8"));
+  }
   await escribir(
     "package.json",
     JSON.stringify(
@@ -75,7 +79,7 @@ La genera \`emdash-modo-liga init\`; los pasos manuales están en la documentaci
 3. Variables de entorno del sitio (Site configuration → Environment variables): \`ESPEJO_FIRMA\` con **todos los
    ámbitos** (Builds y Runtime), mismo valor que el secreto \`MODO_LIGA_FIRMA\` del Worker. Las no secretas
    (\`MODO_LIGA_ORIGEN\`, \`MODO_LIGA_SITIO\`, \`MODO_LIGA_MODO\`, \`NODE_VERSION\`) ya van en \`netlify.toml\`.
-   Para el certificado mensual: \`CF_Token\`, \`CF_Zone_ID\`, \`NETLIFY_AUTH_TOKEN\`, \`NETLIFY_SITE_ID\`.
+   Para el certificado (se renueva en la primera copia semanal de cada mes; sin ellas solo se avisa): \`CF_Token\`, \`CF_Zone_ID\`, \`NETLIFY_AUTH_TOKEN\`, \`NETLIFY_SITE_ID\`.
    Sin \`ESPEJO_FIRMA\` el build publica solo la página de aviso y deja todo lo demás en proxy al origen.
    Atajo: \`bash ${o.carpeta}/secretos.sh <Project ID>\` genera el secreto y lo guarda en el Worker y en Netlify
    sin mostrarlo (necesita \`npx wrangler login\` y \`npx netlify login\`).
@@ -90,7 +94,11 @@ La genera \`emdash-modo-liga init\`; los pasos manuales están en la documentaci
    muestra el plan; con \`--aplicar\` lo ejecuta. Si el apex o \`www\` eran *Custom Domains* del Worker, antes
    cámbialos en \`wrangler.jsonc\` por rutas de zona (\`{ "pattern": "${o.dominio}/*", "zone_name": "${o.dominio}" }\`),
    despliega y, acto seguido, ejecuta el comando: entre ambos pasos el dominio queda unos segundos sin registro.
-7. Lanzar un primer deploy y una vez la tarea \`cert\` (\`curl -X POST -d '{"tarea":"cert"}' <build hook>\`).
+7. Lanzar un primer deploy y una vez la tarea \`cert\` (\`curl -X POST -d '{"tarea":"cert","forzar":true}' <build hook>\`).
+
+Créditos de Netlify: cada despliegue de producción los gasta. El plugin lanza una copia a la semana (por defecto el
+viernes desde las 05:00 UTC) y el build solo despliega si la copia ha cambiado (\`plugins/sin-cambios\`). Para
+desplegar a mano aunque no haya cambios: «Sincronizar» en el admin, o el build hook con \`"forzar":true\`.
 `,
   );
   return escritos;

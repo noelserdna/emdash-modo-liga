@@ -68,6 +68,8 @@ export function generarNetlifyToml(o: OpcionesToml): string {
     bloques.push(regla("/*", `${origen}/:splat`, 200, { force: true, signed: firma }));
     bloques.push("");
   }
+  bloques.push(`# Cancela el build (no despliega, no gasta créditos) si build.sh ha visto que la copia no cambió.`);
+  bloques.push(`[[plugins]]\n  package = "./plugins/sin-cambios"\n`);
   bloques.push(`# Cabeceras: las de los estáticos están en _headers (las proxiadas las pone el origen).`);
   bloques.push(`[[headers]]\n  for = "/*"\n  [headers.values]\n    X-Modo-Liga-Espejo = "1"\n`);
   return bloques.join("\n");
