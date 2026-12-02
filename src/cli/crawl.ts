@@ -75,8 +75,19 @@ export function esRecurso(ruta: string): boolean {
 }
 
 /** ¿Se descarga este recurso o se deja para el proxy? */
+/**
+ * Sitemaps y feeds: cambian con cada publicación y la copia es semanal. En
+ * copia-y-proxy no se copian: sin fichero estático, el proxy los sirve frescos
+ * del origen (el espejo no anunciaría las páginas nuevas a los buscadores).
+ */
+const ES_INDICE = /(^|\/)(sitemap[^/]*\.xml|rss\.xml|feed\.xml|atom\.xml)(\?.*)?$/i;
+export function esIndice(ruta: string): boolean {
+  return ES_INDICE.test(ruta);
+}
+
 export function seCopia(ruta: string, modo: ModoEspejo): boolean {
   if (modo === "proxy-total") return false;
+  if (modo === "copia-y-proxy" && esIndice(ruta)) return false;
   if (ruta.startsWith("/_emdash/api/media/file/") || ruta.startsWith("/_image")) return modo === "solo-copia";
   if (ruta.startsWith("/_emdash/")) return false;
   return true;
@@ -166,7 +177,7 @@ export async function crawl(o: OpcionesCrawl): Promise<ResultadoCrawl> {
     const r = await pedir(sm);
     if (!r.ok) continue;
     const xml = await r.text();
-    await guardar(archivoDe(sm, false), xml);
+    if (o.modo === "solo-copia") await guardar(archivoDe(sm, false), xml);
     for (const m of xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)) {
       const u = new URL(m[1]!, sitio);
       const ruta = u.pathname + u.search;
